@@ -16,18 +16,28 @@ handle('GET', [<<"intercom">>, ?API_VER, <<"door">>], _Req) ->
   {ok, Status} = doorlock:status(),
   {ok, [?JSON_RESP], jiffy:encode({Status})};
 
-handle('POST', [<<"intercom">>, ?API_VER, <<"door">>, <<"lock">>], _Req) ->
-  {ok, Status} = doorlock:lock(),
-  json_resp(ok, {Status});
+handle('POST', [<<"intercom">>, ?API_VER, <<"door">>, <<"lock">>], Req) ->
+  case authenticate(Req) of
+    true ->
+      {ok, Status} = doorlock:lock(),
+      json_resp(ok, {Status});
+    false ->
+      {401, [?JSON_RESP], jiffy:encode({[{error, <<"Unauthorized: Invalid API key">>}]})}
+  end;
 
 handle('POST', [<<"intercom">>, ?API_VER, <<"door">>, <<"unlock">>], Req) ->
-  Timeout = elli_request:post_arg(<<"timeout">>, Req),
-  Resp = unlock(Timeout),
-  case Resp of
-    {ok, Status} ->
-      json_resp(ok, {Status});
-    {error, Msg} ->
-      {400, [], list_to_binary(Msg)}
+  case authenticate(Req) of
+    true ->
+      Timeout = elli_request:post_arg(<<"timeout">>, Req),
+      Resp = unlock(Timeout),
+      case Resp of
+        {ok, Status} ->
+          json_resp(ok, {Status});
+        {error, Msg} ->
+          {400, [], list_to_binary(Msg)}
+      end;
+    false ->
+      {401, [?JSON_RESP], jiffy:encode({[{error, <<"Unauthorized: Invalid API key">>}]})}
   end;
 
 handle(_, _, _Req) ->
@@ -39,6 +49,16 @@ handle_event(_Event, _Data, _Args) ->
     ok.
 
 %% private
+
+authenticate(Req) ->
+  ApiKeyHeader = elli_request:get_header(<<"X-API-Key">>, Req),
+  case ApiKeyHeader of
+    undefined ->
+      false;
+    Key ->
+      {ok, ValidKey} = application:get_env(intercom, api_key),
+      crypto:hash_equals(Key, ValidKey)
+  end.
 
 json_resp(Code, Msg) ->
   {Code, [?JSON_RESP], jiffy:encode(Msg)}.
